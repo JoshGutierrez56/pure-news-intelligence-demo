@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from research_ops.study import METHODS,assignments,calibration_cases,prepare,score
+from research_ops.study import METHODS,assignments,calibration_cases,prepare,score,collect_exports
 
 
 def key_and_ratings():
@@ -110,3 +110,82 @@ def test_unsafe_reviewer_names_and_unbalanced_design_are_rejected(tmp_path):
     cases=calibration_cases(Path(__file__).resolve().parents[1])
     with pytest.raises(ValueError,match='filename-safe'):prepare(cases,['../outside']+[f'R{i}' for i in range(7)],tmp_path/'bad')
     with pytest.raises(ValueError,match='multiples of four'):assignments(['A','B'],['R1','R2'],1)
+
+
+def test_revised_source_or_condition_cannot_reuse_old_ratings(tmp_path):
+    """A material packet revision is a different study even with the same seed."""
+    cases=calibration_cases(Path(__file__).resolve().parents[1]);slots=[f'R{i}' for i in range(8)]
+    original=prepare(cases,slots,tmp_path/'original',seed=17)
+    identical=prepare(copy.deepcopy(cases),slots,tmp_path/'identical',seed=17)
+    assert original['study_id']==identical['study_id']
+    assert original['tasks']==identical['tasks']
+    changed=copy.deepcopy(cases)
+    changed[0]['conditions']['pure_news']['body']+='\nQA-only changed interpretation'
+    revised=prepare(changed,slots,tmp_path/'revised',seed=17)
+    assert original['study_id']!=revised['study_id']
+    assert not ({t['task_id'] for t in original['tasks']}&{t['task_id'] for t in revised['tasks']})
+    old_ratings=[{'task_id':t['task_id']} for t in original['tasks']]
+    with pytest.raises(ValueError,match='All assigned tasks'):
+        score(revised,old_ratings,'synthetic_qa',bootstrap_samples=100)
+    changed_source=copy.deepcopy(cases);changed_source[0]['source_sha256']='0'*64
+    other_source=prepare(changed_source,slots,tmp_path/'changed-source',seed=17)
+    assert original['frozen_inputs_sha256']!=other_source['frozen_inputs_sha256']
+
+
+@pytest.mark.parametrize('adjudicator',[' ',None,'R1',' R1 '])
+def test_adjudicator_cannot_be_blank_or_another_participant(adjudicator):
+    key,ratings=key_and_ratings();ratings[0]['adjudicator_id']=adjudicator
+    with pytest.raises(ValueError,match='Separate adjudication'):
+        score(key,ratings,'synthetic_qa',bootstrap_samples=100)
+
+
+def participant_export(key,reviewer):
+    return {'study_id':key['study_id'],'purpose':key['purpose'],'reviewer_id':reviewer,
+            'adjudication_status':'PENDING','reviews':[
+                {'task_id':t['task_id'],'reviewer_id':reviewer,'findings':'QA-only invented response',
+                 'uncertainty':'QA only; no human observation','abstained':False,'prior_familiarity':True,
+                 'usefulness_1_5':3,'active_seconds':7.5,'external_seconds':2.5,'elapsed_seconds':10}
+                for t in key['tasks'] if t['reviewer_id']==reviewer]}
+
+
+def test_export_intake_preserves_answers_but_never_invents_adjudication_or_humans(tmp_path):
+    import csv
+    key,_=key_and_ratings();paths=[]
+    for reviewer in key['reviewer_slots']:
+        path=tmp_path/(reviewer+'.json');path.write_text(json.dumps(participant_export(key,reviewer)),encoding='utf-8');paths.append(path)
+    output=tmp_path/'intake';receipt=collect_exports(key,paths,output)
+    assert receipt['received_tasks']==32 and receipt['missing_task_ids']==[]
+    assert receipt['human_ratings']==0 and not receipt['human_participation_verified'] and not receipt['effectiveness_claim_allowed']
+    with (output/'adjudicated_ratings.csv').open(newline='',encoding='utf-8') as f:rows=list(csv.DictReader(f))
+    assert all(not r[k] for r in rows for k in ('reviewer_kind','adjudicator_id','factual_claims','supported_claims','gold_changes','identified_gold_changes'))
+    assert all(r['prior_familiarity']=='true' and r['elapsed_seconds']=='10' for r in rows)
+    assert 'condition' not in (output/'participant_responses.csv').read_text(encoding='utf-8')
+    assert len(list((output/'original_exports').glob('*.json')))==8
+    with pytest.raises(ValueError):score(key,rows,'human',bootstrap_samples=100)
+    with pytest.raises(ValueError,match='already exists'):collect_exports(key,paths,output)
+
+
+@pytest.mark.parametrize('mutation',['stale_study','wrong_reviewer','unknown_task','duplicate_task','blank_findings','boolean_string','nan_time','inconsistent_time','already_adjudicated'])
+def test_export_intake_rejects_unbound_or_unusable_responses(tmp_path,mutation):
+    key,_=key_and_ratings();payload=participant_export(key,'R0');response=payload['reviews'][0]
+    if mutation=='stale_study':payload['study_id']='previous-packet'
+    elif mutation=='wrong_reviewer':response['reviewer_id']='R1'
+    elif mutation=='unknown_task':response['task_id']='UNKNOWN'
+    elif mutation=='duplicate_task':payload['reviews'].append(response.copy())
+    elif mutation=='blank_findings':response['findings']='  '
+    elif mutation=='boolean_string':response['prior_familiarity']='false'
+    elif mutation=='nan_time':response['active_seconds']=float('nan')
+    elif mutation=='inconsistent_time':response['elapsed_seconds']=9
+    elif mutation=='already_adjudicated':payload['adjudication_status']='APPROVED'
+    path=tmp_path/'export.json';path.write_text(json.dumps(payload),encoding='utf-8')
+    with pytest.raises(ValueError):collect_exports(key,[path],tmp_path/'intake')
+    assert not (tmp_path/'intake').exists()
+
+
+def test_partial_export_intake_accounts_for_missing_tasks_and_duplicate_reviewer_files(tmp_path):
+    key,_=key_and_ratings();payload=participant_export(key,'R0');payload['reviews'].pop()
+    path=tmp_path/'partial.json';path.write_text(json.dumps(payload),encoding='utf-8')
+    receipt=collect_exports(key,[path],tmp_path/'partial-intake')
+    assert receipt['received_tasks']==3 and len(receipt['missing_task_ids'])==29
+    assert len(receipt['missing_reviewer_ids'])==7 and receipt['human_ratings']==0
+    with pytest.raises(ValueError,match='duplicate reviewer'):collect_exports(key,[path,path],tmp_path/'duplicate-intake')

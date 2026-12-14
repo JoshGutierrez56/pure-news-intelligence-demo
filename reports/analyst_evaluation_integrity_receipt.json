@@ -1,0 +1,48 @@
+{
+  "receipt_date": "2026-12-13",
+  "scope": "SOFTWARE AND MACHINE BROWSER QA — NOT HUMAN EVIDENCE",
+  "evidence_delta": "Evaluation-integrity defects repaired and private export intake made runnable. No effectiveness gap was closed.",
+  "fixed_defects": [
+    "Reusing a seed/case/reviewer combination after changing condition text previously preserved all study/task IDs and accepted stale ratings. New version-2 keys fingerprint the frozen source/condition contents, slots, purpose and seed.",
+    "Whitespace-only adjudicator IDs and another participant slot previously passed the independent-adjudicator check. Blank/non-string IDs and every participant slot are now rejected. Private identity/role verification is still required."
+  ],
+  "new_private_intake": {
+    "command": "python -m research_ops.study collect-exports",
+    "validations": ["frozen study/purpose", "task/reviewer binding", "duplicate exports/responses", "explicit required answers/booleans/rating", "finite consistent active/external timing", "complete missingness listing"],
+    "preservation": "Hash-preserved original JSON exports and a response CSV without condition labels.",
+    "intentionally_blank": ["reviewer_kind", "adjudicator_id", "factual_claims", "supported_claims", "gold_changes", "identified_gold_changes"],
+    "human_participation_verified": false
+  },
+  "verification": {
+    "python_tests_passed": 178,
+    "local_python": "3.10",
+    "configured_ci_python": "3.11 (remote run not performed in this local receipt)",
+    "targeted_evaluation_tests_passed": 32,
+    "machine_browser": "Microsoft Edge with Playwright",
+    "isolated_qa_task_interactions": 24,
+    "real_local_json_downloads": 8,
+    "draft_navigation_checks": 8,
+    "source_search_checks": 6,
+    "browser_page_errors": 0,
+    "download_to_private_intake_to_explicit_synthetic_scoring": "passed",
+    "blank_intake_as_human_scoring": "rejected",
+    "synthetic_fixture_as_human_scoring": "rejected",
+    "zero_claim_and_gold_denominators": "remain undefined, not perfect",
+    "public_site_browser_suite": "Not rerun: configured port was occupied by an unrelated local preview; generated reviewer HTML was directly exercised instead. No public site UI changed."
+  },
+  "unchanged_public_source_sha256": {
+    "RH": "684dfea02feaeb76d8a3de134118e18a8bfe192216757a8c127cf6fa5b1e5585",
+    "DVN": "103b1894bba6fb1ed3ed82e907315e92f3c749262c65aeaed1a0a4b7db6db655",
+    "EFX": "e92004321017a148b8f88df832d7b535ca90535e8e0b94c1e9988e96ba8d388c"
+  },
+  "human_ratings": 0,
+  "human_reviewers_recruited": 0,
+  "effectiveness_claim_allowed": false,
+  "owner_handoff": "A separate private blank 24-task/eight-slot public-case calibration packet is prepared. Machine QA uses different slots and seed and must never be merged with participant evidence.",
+  "not_performed": ["human review", "independent source-answer benchmark", "prospective unseen sampling", "reviewer outreach", "live SEC unblocking"],
+  "limits": [
+    "Automated browser answers, zero counts and ratings are invented software fixtures; none are source adjudication, human usefulness or timing evidence.",
+    "No new objective benchmark was declared because an independent answer inventory was not available; the three selected familiar cases cannot support a general superiority claim.",
+    "No alpha, adoption, time-savings or effectiveness result is established. Existing frozen empirical results, baselines, design and source files are unchanged."
+  ]
+}

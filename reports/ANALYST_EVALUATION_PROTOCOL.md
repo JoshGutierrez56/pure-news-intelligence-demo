@@ -29,6 +29,22 @@ Open one assigned `REVIEWER-*.html` file in a browser. It has accessible local f
 
 Keep `PRIVATE_ASSIGNMENT_KEY.json` and the adjudication file away from participants. Distribute only each reviewer's assigned HTML. All repository labels and method IDs are removed from participant payloads, but differences in format can reveal a method. This is **brand/method-label blinding, not guaranteed full blinding**. Existing project contributors or reviewers who know a case cannot supply unseen-case evidence.
 
+### Content-bound collection and independent adjudication
+
+Newly prepared assignment keys are version 2. The study and task IDs include a deterministic fingerprint of the full frozen cases/condition text, source hashes, reviewer slots, purpose and seed. An identical freeze produces identical IDs; changing an interpretation or source creates a new study even with a reused seed. Do not merge exports from different freezes. Legacy prepared packets remain historical artifacts, not newly collected evidence.
+
+After each participant exports their JSON, the coordinator can validate and preserve the original exports without inventing adjudication:
+
+```sh
+python -m research_ops.study collect-exports --key ../private-analyst-calibration/PRIVATE_ASSIGNMENT_KEY.json --exports ../received/REVIEWER-01-reviews.json ../received/REVIEWER-02-reviews.json --output ../private-calibration-intake-01
+```
+
+The output contains hash-preserved original JSON, a response CSV without method labels, a ratings CSV, and an intake receipt listing every missing task and reviewer. Duplicate reviewer exports are rejected: explicitly resolve revisions rather than silently choosing the latest. Study/task/reviewer binding, required answers, booleans, ratings and active/external time consistency are checked. Partial intake is permitted **only as intake**; it is not a completed comparison. Keep all these files private and outside the public repository.
+
+`reviewer_kind`, adjudicator IDs and all support/gold counts are intentionally blank. A coordinator must separately verify the real participant, consent/eligibility/familiarity and collection records; two independent source adjudicators must establish the inventory under the protocol above. The scorer rejects an adjudicator who occupies **any** participant slot, not just the slot for the current answer. Pseudonyms are not independence proof: retain the private identity/role mapping and sign-off. Do not share the assignment key with the source adjudicators until their blind inventory and answer ratings are locked. Record support and inventory decisions with source references and disagreements in a separate private adjudication log.
+
+Only after verification and adjudication should the coordinator complete the ratings CSV and run `score`. An intake receipt always reports zero verified human ratings and prohibits an effectiveness claim, even when every export is present. The software checks format and assignments; it cannot certify identities, source judgment or consent.
+
 ## Prospective study to execute with real reviewers
 
 - Before collection, freeze at least **12 genuinely unexposed cases** sampled from a defined eligible filing-pair universe, with documented stratification for substantive changes, wording-only changes and numeric-comparison traps. Record issuer/date exclusions and the full sampling denominator. Do not pick cases because the engine did well.
@@ -62,4 +78,4 @@ The blank prepared ratings file correctly fails scoring. Every assigned task, re
 
 ## Current release boundary
 
-Implemented: counterbalanced preparation, public-case calibration, participant interface, local response export, validated adjudication schema, comparison calculations, uncertainty/disagreement reporting and failure tests. Pending external evidence: eligible reviewers, an independently adjudicated unseen sample, actual collection and reviewed conclusions. Live SEC ingestion also remains blocked by the observed 403; the acquisition tool records that failure rather than inventing fresh evidence.
+Implemented: counterbalanced preparation, content-bound public-case calibration, participant interface, local response export, validated private intake, independent-role adjudication schema, comparison calculations, uncertainty/disagreement reporting and failure tests. Pending external evidence: eligible reviewers, an independently adjudicated unseen sample, actual collection and reviewed conclusions. Live SEC ingestion also remains blocked by the observed 403; the acquisition tool records that failure rather than inventing fresh evidence.

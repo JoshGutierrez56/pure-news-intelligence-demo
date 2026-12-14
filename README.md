@@ -12,6 +12,8 @@ This prototype compares 10-K disclosures, traces source excerpts, and challenges
 
 **New research-operations layer:** source acquisition with content hashes, freshness/recovery controls, and a counterbalanced analyst-evaluation toolkit. Three public cases now have **24 prepared calibration tasks across eight reviewer slots**—not eight recruited reviewers and **not human effectiveness results**. The participant interface supports source search, timing, response export and separate adjudication. [Evaluation protocol and runnable workflow](reports/ANALYST_EVALUATION_PROTOCOL.md) · [Source-acquisition runbook](reports/SOURCE_ACQUISITION_RUNBOOK.md).
 
+New packets bind study/task IDs to their frozen source and condition content. Private export intake checks assignments and missingness but leaves human verification and source adjudication blank; adjudicators cannot occupy participant slots. [Evaluation-integrity QA receipt](reports/analyst_evaluation_integrity_receipt.json) documents software checks only, not analyst outcomes.
+
 The live acquisition check fetched/revalidated a public control document (HTTP 200 → 304); SEC submissions returned **403** and are explicitly blocked. The frozen demo remains unchanged. [Recorded source checks](reports/source_acquisition_live_receipt.json) · [Calibration readiness](reports/analyst_evaluation_readiness.json).
 
 ## A five-minute review

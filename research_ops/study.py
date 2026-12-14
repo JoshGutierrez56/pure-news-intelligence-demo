@@ -114,11 +114,21 @@ def prepare(cases,reviewers,output,seed=241015,purpose='calibration'):
         raise ValueError('Review source link is not an approved public filing')
     if output.exists():raise ValueError('Study directory already exists; frozen assignments cannot be overwritten')
     if any(not re.fullmatch(r'[A-Za-z0-9_-]{1,40}',r) for r in reviewers):raise ValueError('Use pseudonymous filename-safe reviewer IDs')
+    # Bind exported answers to the actual frozen source/condition material, not
+    # merely to a reused seed and issuer label. This prevents a revised packet
+    # from silently accepting ratings collected on the previous interpretation.
+    manifest=json.dumps({'cases':cases,'reviewer_slots':reviewers,'seed':seed,
+                         'purpose':purpose},sort_keys=True,separators=(',',':'),ensure_ascii=True)
+    frozen_inputs_sha256=hashlib.sha256(manifest.encode('utf-8')).hexdigest()
     tasks=assignments([c['case_id'] for c in cases],reviewers,seed)
+    for task in tasks:
+        token=hashlib.sha256((frozen_inputs_sha256+'|'+task['task_id']).encode('utf-8')).hexdigest()[:20]
+        task['task_id']='TASK-'+token
     by_case={c['case_id']:c for c in cases};output.mkdir(parents=True)
-    study_id=f'pure-news-{purpose}-{seed}'
+    study_id=f'pure-news-{purpose}-{seed}-{frozen_inputs_sha256[:16]}'
     source_hashes={c['case_id']:c['source_sha256'] for c in cases}
     key={'study_id':study_id,'purpose':purpose,'seed':seed,'reviewer_slots':reviewers,'tasks':tasks,
+         'assignment_key_version':2,'frozen_inputs_sha256':frozen_inputs_sha256,
          'source_hashes':source_hashes,'human_results_collected':0,
          'created_utc':datetime.now(timezone.utc).isoformat()}
     for reviewer in reviewers:
@@ -150,6 +160,71 @@ def boolean(value):
     return str(value).lower()=='true'
 
 
+def collect_exports(key,export_paths,output):
+    """Validate participant exports and stage BLANK independent adjudication.
+
+    An export is not proof that a human participated. Never infer reviewer_kind,
+    source support, a gold standard, or an adjudicator from participant answers.
+    Partial intake is allowed, but its incomplete CSV cannot pass score().
+    """
+    if output.exists():raise ValueError('Intake directory already exists; preserve prior intake')
+    tasks={t['task_id']:t for t in key['tasks']};responses={};reviewers=set();sources=[]
+    for path in export_paths:
+        path=Path(path);payload=json.loads(path.read_text(encoding='utf-8'))
+        if payload.get('study_id')!=key['study_id'] or payload.get('purpose')!=key['purpose']:
+            raise ValueError('Export does not match the frozen study')
+        reviewer=payload.get('reviewer_id')
+        if reviewer not in key['reviewer_slots'] or reviewer in reviewers:
+            raise ValueError('Unknown or duplicate reviewer export; reconcile revisions explicitly')
+        if payload.get('adjudication_status')!='PENDING':raise ValueError('Participant export must remain pending independent adjudication')
+        if not isinstance(payload.get('reviews'),list):raise ValueError('Expected a reviews list')
+        reviewers.add(reviewer);sources.append((path,digest(path)))
+        for response in payload['reviews']:
+            task_id=response.get('task_id');task=tasks.get(task_id)
+            if task is None or task['reviewer_id']!=reviewer or response.get('reviewer_id')!=reviewer:
+                raise ValueError('Response does not match the assigned task/reviewer')
+            if task_id in responses:raise ValueError('Duplicate task response')
+            if any(not isinstance(response.get(k),str) or not response[k].strip() for k in ('findings','uncertainty')):
+                raise ValueError('Findings and uncertainty must be explicit; abstentions still need an explanation')
+            if any(not isinstance(response.get(k),bool) for k in ('abstained','prior_familiarity')):
+                raise ValueError('Expected explicit boolean participant fields')
+            if not isinstance(response.get('usefulness_1_5'),int) or isinstance(response['usefulness_1_5'],bool) or not 1<=response['usefulness_1_5']<=5:
+                raise ValueError('Expected an integer usefulness rating from one to five')
+            times=[]
+            for name in ('active_seconds','external_seconds','elapsed_seconds'):
+                value=response.get(name)
+                if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value) or value<0:
+                    raise ValueError('Invalid participant task time')
+                times.append(value)
+            if times[0]<=0 or not math.isclose(times[0]+times[1],times[2],rel_tol=1e-9,abs_tol=.01):
+                raise ValueError('Participant elapsed time must equal positive active time plus external time')
+            responses[task_id]=response
+    output.mkdir(parents=True);archive=output/'original_exports';archive.mkdir()
+    for path,sha in sources:(archive/(sha[:16]+'.json')).write_bytes(path.read_bytes())
+    response_fields=('task_id','reviewer_id','findings','uncertainty','abstained','prior_familiarity',
+                     'usefulness_1_5','active_seconds','external_seconds','elapsed_seconds','saved_at')
+    with (output/'participant_responses.csv').open('w',encoding='utf-8',newline='') as f:
+        writer=csv.DictWriter(f,fieldnames=response_fields,extrasaction='ignore');writer.writeheader()
+        writer.writerows(responses[t['task_id']] for t in key['tasks'] if t['task_id'] in responses)
+    with (output/'adjudicated_ratings.csv').open('w',encoding='utf-8',newline='') as f:
+        writer=csv.DictWriter(f,fieldnames=RATING_FIELDS);writer.writeheader()
+        for task in key['tasks']:
+            response=responses.get(task['task_id']);row={k:task[k] for k in ('task_id','reviewer_id')}
+            if response:
+                row.update({k:str(response[k]).lower() if isinstance(response[k],bool) else response[k]
+                            for k in ('prior_familiarity','abstained','usefulness_1_5','elapsed_seconds')})
+            writer.writerow(row)
+    receipt={'study_id':key['study_id'],'purpose':key['purpose'],'status':'INTAKE ONLY — INDEPENDENT ADJUDICATION PENDING',
+             'expected_tasks':len(tasks),'received_tasks':len(responses),'received_reviewer_exports':len(reviewers),
+             'missing_task_ids':[t for t in tasks if t not in responses],
+             'missing_reviewer_ids':[r for r in key['reviewer_slots'] if r not in reviewers],
+             'human_participation_verified':False,'human_ratings':0,'effectiveness_claim_allowed':False,
+             'input_exports':[{'filename':p.name,'sha256':sha} for p,sha in sources],
+             'note':'Reviewer kind, adjudicator and factual/gold counts intentionally blank. Verify people/eligibility separately, then adjudicate blind to conditions. Never score this intake as evidence.'}
+    (output/'INTAKE_RECEIPT.json').write_text(json.dumps(receipt,indent=2),encoding='utf-8')
+    return receipt
+
+
 def percentile(values,q):
     x=sorted(values);at=(len(x)-1)*q;lo=int(at);hi=min(lo+1,len(x)-1)
     return x[lo]+(x[hi]-x[lo])*(at-lo)
@@ -166,7 +241,9 @@ def score(key,ratings,mode='human',bootstrap_samples=2000,seed=141015):
         t=tasks[r['task_id']]
         if r['reviewer_id']!=t['reviewer_id']:raise ValueError('Reviewer does not match assignment')
         if r['reviewer_kind']!=mode:raise ValueError('Synthetic/unknown ratings cannot be presented as human evidence')
-        if not r['adjudicator_id'] or r['adjudicator_id']==r['reviewer_id']:raise ValueError('Separate adjudication identity required')
+        adjudicator=r['adjudicator_id']
+        if not isinstance(adjudicator,str) or not adjudicator.strip() or adjudicator.strip() in key['reviewer_slots']:
+            raise ValueError('Separate adjudication identity outside all reviewer slots required')
         familiar=boolean(r['prior_familiarity'])
         if key['purpose']=='prospective' and familiar:raise ValueError('Prior familiarity violates prospective eligibility; report and replace under protocol, never silently drop')
         claims,supported,gold,found=[integer(r,k) for k in ('factual_claims','supported_claims','gold_changes','identified_gold_changes')]
@@ -221,6 +298,8 @@ def score(key,ratings,mode='human',bootstrap_samples=2000,seed=141015):
 def main():
     parser=argparse.ArgumentParser(description=__doc__);sub=parser.add_subparsers(dest='command',required=True)
     build=sub.add_parser('prepare-calibration');build.add_argument('--output',type=Path,required=True)
+    collect=sub.add_parser('collect-exports');collect.add_argument('--key',type=Path,required=True)
+    collect.add_argument('--exports',type=Path,nargs='+',required=True);collect.add_argument('--output',type=Path,required=True)
     analyze=sub.add_parser('score');analyze.add_argument('--key',type=Path,required=True);analyze.add_argument('--ratings',type=Path,required=True)
     analyze.add_argument('--mode',choices=('human','synthetic_qa'),required=True);analyze.add_argument('--output',type=Path,required=True)
     args=parser.parse_args();root=Path(__file__).resolve().parents[1]
@@ -229,6 +308,13 @@ def main():
         if output==root or output.is_relative_to(root):raise ValueError('Keep reviewer packets and assignment key outside the public repository')
         key=prepare(calibration_cases(root),[f'REVIEWER-{i:02d}' for i in range(1,9)],output)
         print(json.dumps({'study_id':key['study_id'],'purpose':key['purpose'],'reviewer_slots':8,'tasks':len(key['tasks']),'human_results':0}))
+    elif args.command=='collect-exports':
+        output=args.output.resolve()
+        if output==root or output.is_relative_to(root):raise ValueError('Keep participant responses and adjudication outside the public repository')
+        key=json.loads(args.key.read_text(encoding='utf-8'));receipt=collect_exports(key,args.exports,output)
+        receipt['input_key_sha256']=digest(args.key)
+        (output/'INTAKE_RECEIPT.json').write_text(json.dumps(receipt,indent=2),encoding='utf-8')
+        print(json.dumps({k:receipt[k] for k in ('status','received_tasks','expected_tasks','human_ratings')}))
     else:
         if args.output.exists():raise ValueError('Never overwrite a prior analysis')
         key=json.loads(args.key.read_text(encoding='utf-8'))
